@@ -25,6 +25,17 @@ import { ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_ORDER, changeClass, longDate, money, 
 /** A transaction's description and memo (a Quicken file's NAME and MEMO), joined to show. */
 const textOf = (entry: TransactionEntry) => fullDescription(entry.description, entry.memo);
 
+/**
+ * What an investment transaction is in: its holding, or Cash for plain money
+ * (Plaid's CUR:USD, or a file's row naming no security), with the currency
+ * when it isn't the account's. A cash fund keeps its ticker.
+ */
+function holdingOf(entry: TransactionEntry): string {
+  const currency = entry.ticker?.toUpperCase().startsWith('CUR:') ? entry.ticker.slice(4).toUpperCase() : null;
+  if (currency) return currency === entry.currency ? 'Cash' : `Cash (${currency})`;
+  return entry.ticker || entry.security ? holdingLabel({ ticker: entry.ticker, name: entry.security }, 'short') : 'Cash';
+}
+
 /** Plaid's details beneath the description: the file's own text where Plaid's is shown, then the merchant and the category in words. */
 function PlaidDetails({ entry }: { entry: TransactionEntry }) {
   const category = categoryWords(entry.plaidCategory, entry.plaidCategoryDetailed);
@@ -502,7 +513,7 @@ export function Transactions() {
                       <Td className={`${STACKED} order-4 col-span-2 [overflow-wrap:anywhere] lg:min-w-36`}>
                         {investment || (mixed && (entry.ticker || entry.security)) ? (
                           <>
-                            <span className="font-medium">{entry.ticker || entry.security ? holdingLabel({ ticker: entry.ticker, name: entry.security }, 'short') : '—'}</span>
+                            <span className="font-medium">{holdingOf(entry)}</span>
                             {textOf(entry) && <span className="ml-2 text-xs text-muted-foreground">{textOf(entry)}</span>}
                           </>
                         ) : (
@@ -520,8 +531,8 @@ export function Transactions() {
                       </Td>
                       {shares && <Td className="hidden text-right tabular-nums lg:table-cell">{entry.quantity ? quantity(entry.quantity) : ''}</Td>}
                       {shares && <Td className="hidden text-right tabular-nums lg:table-cell">{entry.price && entry.quantity ? money(Math.round(entry.price * 100), entry.currency) : ''}</Td>}
-                      {/* Money in is positive here (amounts are stored positive when money leaves), in its account's currency. */}
-                      <Td className={`${STACKED} order-2 text-right tabular-nums ${changeClass(-entry.amount)}`}>{entry.amount === 0 ? '' : money(-entry.amount, entry.currency)}</Td>
+                      {/* Money in is positive here (amounts are stored positive when money leaves), in its account's currency; grey when it only moved within the cash. */}
+                      <Td className={`${STACKED} order-2 text-right tabular-nums ${entry.kind === 'sweep' ? 'text-muted-foreground' : changeClass(-entry.amount)}`}>{entry.amount === 0 ? '' : money(-entry.amount, entry.currency)}</Td>
                       {/* A linked one names the other side (its account wrapping, its date beneath); clicking it asks to unlink. */}
                       <Td className={`${STACKED} order-6 col-span-2 text-xs lg:min-w-44 lg:max-w-72`}>
                         {entry.transfer ? (

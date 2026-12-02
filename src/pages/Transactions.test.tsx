@@ -73,11 +73,37 @@ describe('Transactions', () => {
     expect(within(rows[1]).getByLabelText(/^Type of Funds Received/)).toHaveDisplayValue('Money in');
     expect(rows[1]).toHaveTextContent('Automatic · Contribution');
     expect(rows[1]).toHaveTextContent('$10,000.00');
+    // Plain money is Cash, not Plaid's CUR:USD.
+    expect(rows[1]).toHaveTextContent('Cash');
+    expect(rows[1]).not.toHaveTextContent('CUR:USD');
 
     // A bank account: its report's transactions.
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'chk');
     expect(await screen.findByText('Interest')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Type of Interest/)).toHaveDisplayValue('Dividend or interest');
+  });
+
+  it("shows a file's row with no security as Cash, and money moved within the cash in grey, with no transfer to link", async () => {
+    server.use(
+      http.get('*/api/accounts/brk/transactions', () =>
+        HttpResponse.json({
+          ...BROKERAGE,
+          transactions: [
+            entry('s1', '2026-09-02', { type: 'cash', subtype: 'withdrawal', kind: 'sweep', automatic: 'sweep', ticker: 'XYZXX', description: 'Sweep in', amount: 10000_00 }),
+            entry('f1', '2026-09-01', { source: 'import', subtype: 'deposit', kind: 'deposit', automatic: 'deposit', description: 'Funds Received', amount: -10000_00 }),
+          ],
+        }),
+      ),
+    );
+    renderPage(<Transactions />, { route: '/?account=brk' });
+    expect(await screen.findByText('Sweep in')).toBeInTheDocument();
+    const [sweep, deposit] = screen.getAllByRole('row').slice(1);
+    expect(within(sweep).getByLabelText(/^Type of Sweep in/)).toHaveDisplayValue('Moved within cash');
+    expect(sweep).toHaveTextContent('XYZXX');
+    expect(within(sweep).getByText('-$10,000.00')).toHaveClass('text-muted-foreground');
+    expect(within(sweep).queryByRole('button', { name: /Link/ })).toBeNull();
+    expect(deposit).toHaveTextContent('Cash');
+    expect(within(deposit).getByText('$10,000.00')).toHaveClass('text-positive');
   });
 
   it("shows Plaid's merchant and category under a bank transaction, and a file's own text under Plaid's description", async () => {
