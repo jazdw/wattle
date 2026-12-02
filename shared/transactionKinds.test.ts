@@ -24,6 +24,19 @@ describe('transaction kinds', () => {
     expect(plaidKind('transfer', 'transfer', -250_00, 0, false)).toBe('deposit');
   });
 
+  it('reads money swept between the cash and its cash fund as moved within cash', () => {
+    // Into the settlement fund: Plaid files it as cash withdrawn, on the fund.
+    expect(kindOf({ ...plaid('cash', 'withdrawal', 10_000_00), description: 'Sweep in' }, true)).toBe('sweep');
+    expect(kindOf({ ...plaid('cash', 'deposit', -10_000_00), description: 'Sweep out' }, true)).toBe('sweep');
+    // The money arriving, under the same cash, is still money in.
+    expect(kindOf({ ...plaid('cash', 'deposit', -10_000_00), description: 'Funds Received' }, true)).toBe('deposit');
+    // Not on the account's cash, or not saying so: read by its sign as before.
+    expect(kindOf({ ...plaid('cash', 'withdrawal', 10_000_00), description: 'Sweep in' }, false)).toBe('withdrawal');
+    expect(kindOf({ ...plaid('cash', 'withdrawal', 10_000_00), description: 'Withdrawal' }, true)).toBe('withdrawal');
+    // A kind you set wins.
+    expect(kindOf({ ...plaid('cash', 'withdrawal', 10_000_00), description: 'Sweep in', kind: 'withdrawal' }, true)).toBe('withdrawal');
+  });
+
   it("leaves what it can't tell for you to set", () => {
     expect(plaidKind('cancel', 'cancel', -60_25, -1, false)).toBeNull();
     expect(plaidKind('cash', 'adjustment', -1_00, 0, false)).toBeNull();

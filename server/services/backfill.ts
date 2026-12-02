@@ -23,6 +23,7 @@ import type { BatchItem } from 'drizzle-orm/batch';
 import { addDays, dateRange, marketDate, type IsoDate } from '../../shared/dates';
 import { toMinor } from '../../shared/money';
 import { leastFinal, type DailySource } from '../../shared/quality';
+import { isPlaidCashSweep } from '../../shared/transactionKinds';
 import { PlaidApiError } from '../adapters/plaid';
 import { chunkRows, inChunks, runAtomic, runBatch } from '../db/batch';
 import { accountDaily, accounts, connections, holdingDaily, holdings, jobs, pricesDaily, securities, syncRuns, transactions as transactionsTable } from '../db/schema';
@@ -451,6 +452,7 @@ export async function historyBlock({ deps, tenant, job, renew }: JobContext): Pr
         amount: transactionsTable.amount,
         type: transactionsTable.type,
         subtype: transactionsTable.subtype,
+        description: transactionsTable.description,
       })
       .from(transactionsTable)
       .where(tenant.scope(transactionsTable, eq(transactionsTable.accountId, account.id), eq(transactionsTable.source, 'plaid'), gte(transactionsTable.date, block.start)))
@@ -476,10 +478,14 @@ export async function historyBlock({ deps, tenant, job, renew }: JobContext): Pr
   const tickers = securityRows.flatMap((security) => (security.isPublic && security.ticker ? [security.ticker] : []));
   const closes = await closeLookup(deps, tickers, addDays(block.from, -PRICE_LOOKBACK_DAYS), block.to);
   const splitFactor = await splitLookup(deps, securityRows, transactions, block.start, block.end);
-  const cashSecurity = [...involved].find((id) => {
-    const security = securityById.get(id);
+  const isCash = (id: string | null) => {
+    const security = id ? securityById.get(id) : undefined;
     return security ? isCashSecurity(security) : false;
-  });
+  };
+  // The cash it holds today, where the walk starts from (a settlement fund, or Plaid's CUR:USD), else any it moved.
+  const cashSecurity = current.find((row) => isCash(row.securityId))?.securityId ?? [...involved].find(isCash);
+  // Money swept between plain cash and the cash fund stays in the cash: the walk treats both as one.
+  const walked = transactions.filter((txn) => !isPlaidCashSweep(txn.type, txn.description, isCash(txn.securityId)));
 
   const days = reconstructHistory({
     start: block.start,
@@ -487,7 +493,7 @@ export async function historyBlock({ deps, tenant, job, renew }: JobContext): Pr
     emitFrom: block.from,
     emitTo: block.to,
     holdings: current,
-    transactions,
+    transactions: walked,
     cashSecurityId: cashSecurity ?? null,
     price: (securityId, date) => {
       const security = securityById.get(securityId);
@@ -498,7 +504,7 @@ export async function historyBlock({ deps, tenant, job, renew }: JobContext): Pr
   // A gap between real snapshots: the walk back must arrive at the holdings
   // synced the day before it, or a transaction is missing or wrong. Then the
   // days stay carried, marked unmatched, rather than rebuilt wrongly.
-  if (block.mode === 'missed' && (await gapUnmatched(tenant, account.id, block.start, current, transactions, cashSecurity ?? null, splitFactor, block.end))) {
+  if (block.mode === 'missed' && (await gapUnmatched(tenant, account.id, block.start, current, walked, cashSecurity ?? null, splitFactor, block.end))) {
     const lease = await Lease.acquireWaiting(deps, tenant, connectionLease(block.connectionId));
     if (!lease) throw new RetryLater(BUSY_RETRY_SECONDS, 'The connection is busy.');
     try {

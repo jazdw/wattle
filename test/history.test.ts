@@ -86,6 +86,39 @@ describe('rebuild from transactions', () => {
     const cashRows = await deps.db.select().from(schema.holdingDaily).where(eq(schema.holdingDaily.securityId, cash.id));
     expect(cashRows.find((row) => row.date === '2026-10-05')).toMatchObject({ quantity: 0.1, value: 10, source: 'rebuilt' });
   });
+
+  it('money swept into the cash fund stays in the cash: walking back, only the money arriving comes out of it', async () => {
+    const cashRow = (id: string, securityId: string, name: string, subtype: string, amount: number) => ({
+      investment_transaction_id: id,
+      account_id: 'brk',
+      security_id: securityId,
+      date: '2026-10-06',
+      name,
+      type: 'cash',
+      subtype,
+      quantity: 0,
+      amount,
+      price: 0,
+      fees: 0,
+      iso_currency_code: 'USD',
+    });
+    // $10,000 arrives as plain cash, then is swept into the settlement fund, which holds it today.
+    const plaid = fakePlaid({
+      accounts: [account('brk', 'investment', 11000)],
+      securities: [security('s-vti', 'VTI', 'etf', 100), security('s-fund', 'XYZXX', 'cash', 1, 'Example Settlement Fund'), security('s-usd', 'CUR:USD', 'cash', 1, 'US Dollar')],
+      holdings: [holding('brk', 's-vti', 10, 100), holding('brk', 's-fund', 10000, 1)],
+      transactions: [firstBuy('brk', 's-vti'), cashRow('t-in', 's-usd', 'Funds Received', 'deposit', -10000), cashRow('t-sweep', 's-fund', 'Sweep in', 'withdrawal', 10000)],
+    });
+    const { deps } = await link(plaid);
+    const days = await deps.db.select().from(schema.accountDaily);
+    expect(days.filter((row) => row.unmatched)).toEqual([]);
+    const [fund] = await deps.db.select().from(schema.securities).where(eq(schema.securities.ticker, 'XYZXX'));
+    const fundRows = await deps.db.select().from(schema.holdingDaily).where(eq(schema.holdingDaily.securityId, fund.id));
+    // Before the money arrived the fund held nothing (no row), and the account was its shares alone.
+    expect(fundRows.find((row) => row.date === '2026-10-05')).toBeUndefined();
+    expect(fundRows.find((row) => row.date === '2026-10-06')).toMatchObject({ quantity: 10000, value: 10000_00 });
+    expect(days.find((row) => row.date === '2026-10-05')).toMatchObject({ balance: 1000_00, source: 'rebuilt' });
+  });
 });
 
 describe('where history starts', () => {

@@ -59,7 +59,7 @@ export function kindOf(row: KindFacts, isCash = false): TransactionKind | null {
   if (row.source === 'import') return isKind(row.subtype) ? row.subtype : null;
   if (row.source === 'report') return bankKind(row.amount, row.description);
   if (row.source === 'bank') return plaidBankKind(row.plaidCategory ?? null, row.plaidCategoryDetailed ?? null, row.amount, row.description);
-  return plaidKind(row.type, row.subtype, row.amount, row.quantity, isCash);
+  return plaidKind(row.type, row.subtype, row.amount, row.quantity, isCash, row.description);
 }
 
 /** A bank's transaction, from its sign and description. A card's purchases are money out and its payments money in, the same rule. */
@@ -79,11 +79,24 @@ export function plaidBankKind(category: string | null, detailed: string | null, 
   return bankKind(amount, description);
 }
 
+/**
+ * Money swept between the account's plain cash and its cash fund (a
+ * settlement fund): Plaid has no type for it, and files it as cash withdrawn
+ * ("Sweep in": into the fund) or deposited ("Sweep out") on the fund, with no
+ * units, its sign the plain cash's. It stays in the account's cash, so it's
+ * neither money in nor out, and a rebuild skips it (both are one pool).
+ * Only the description tells; Funds Received under the same cash stays money in.
+ */
+export function isPlaidCashSweep(type: string | null, description: string | null, isCash: boolean): boolean {
+  return isCash && (type ?? '').toLowerCase() === 'cash' && /^sweep (in|out)\b/i.test((description ?? '').trim());
+}
+
 /** A Plaid investment transaction, by its subtype first (they're more telling than its type). */
-export function plaidKind(type: string | null, subtype: string | null, amount: number, quantity: number, isCash: boolean): TransactionKind | null {
+export function plaidKind(type: string | null, subtype: string | null, amount: number, quantity: number, isCash: boolean, description: string | null = null): TransactionKind | null {
   const sub = (subtype ?? '').toLowerCase();
   const kind = (type ?? '').toLowerCase();
   if (kind === 'cancel') return null;
+  if (isPlaidCashSweep(type, description, isCash)) return 'sweep';
   if (sub.includes('reinvestment')) return 'reinvest';
   if (kind === 'buy' || kind === 'sell') return isCash ? 'sweep' : kind;
   // Interest paid out (on a margin loan) is a cost.
