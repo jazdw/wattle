@@ -61,6 +61,10 @@ describe('transaction kinds', () => {
     // A fee refunded is money in; without a category, the description decides.
     expect(plaidBankKind('BANK_FEES', 'BANK_FEES_OTHER_BANK_FEES', -15_00, 'FEE REFUND')).toBe('deposit');
     expect(kindOf(bank(12_00, null, null, 'MONTHLY SERVICE FEE'))).toBe('fee');
+    // With a category, the description doesn't make it a fee: a merchant's fee is a purchase.
+    expect(kindOf(bank(140_00, 'TRAVEL', 'TRAVEL_LODGING', 'RENTAL BOOKING FEE'))).toBe('withdrawal');
+    expect(kindOf(bank(5_00, 'TRANSPORTATION', 'TRANSPORTATION_TAXIS_AND_RIDE_SHARES', 'RIDE *CANC FEE'))).toBe('withdrawal');
+    expect(kindOf(bank(95_00, 'BANK_FEES', 'BANK_FEES_OTHER_BANK_FEES', 'ANNUAL MEMBERSHIP FEE'))).toBe('fee');
     expect(kindOf({ ...bank(45_00, 'BANK_FEES', null), kind: 'withdrawal' })).toBe('withdrawal');
   });
 

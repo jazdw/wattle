@@ -72,11 +72,16 @@ export function bankKind(amount: number, description: string | null): Transactio
 /** Plaid's categories for money earned on a bank account. */
 const INCOME_CATEGORIES = new Set(['INCOME_DIVIDENDS', 'INCOME_INTEREST_EARNED']);
 
-/** A Plaid bank transaction: its category where it tells (a bank's fee, interest or dividends), else as a bank report's. */
+/**
+ * A Plaid bank transaction: by its category (a bank's fee, interest or
+ * dividends), else money in or out by its sign. Its description is read only
+ * without a category, as a bank report's: a card purchase from a merchant
+ * that says "fee" (a booking or cancellation fee) is spending, not the bank's fee.
+ */
 export function plaidBankKind(category: string | null, detailed: string | null, amount: number, description: string | null): TransactionKind {
   if (category === 'BANK_FEES' && amount > 0) return 'fee';
   if (detailed && INCOME_CATEGORIES.has(detailed) && amount < 0) return 'income';
-  return bankKind(amount, description);
+  return category ? bySign(amount) : bankKind(amount, description);
 }
 
 /**
